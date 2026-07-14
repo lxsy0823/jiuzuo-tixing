@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>久坐提醒</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #f5f5f7;
+    --card-bg: #ffffff;
+    --text: #1d1d1f;
+    --text-secondary: #86868b;
+    --accent: #0071e3;
+    --accent-hover: #0077ed;
+    --ring-track: #e5e5ea;
+    --ring-idle: #d1d1d6;
+    --border: #d2d2d7;
+    --shadow: 0 2px 12px rgba(0,0,0,0.06);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+    --font-mono: "SF Mono", "Menlo", "Consolas", monospace;
+    --transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1c1e;
+      --card-bg: #2c2c2e;
+      --text: #f5f5f7;
+      --text-secondary: #98989d;
+      --accent: #0a84ff;
+      --accent-hover: #409cff;
+      --ring-track: #3a3a3c;
+      --ring-idle: #48484a;
+      --border: #48484a;
+      --shadow: 0 2px 12px rgba(0,0,0,0.3);
+    }
+  }
+
+  body {
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background 0.6s ease;
+  }
+
+  /* ---- Alerting: background pulse ---- */
+  @keyframes bgPulse {
+    0%, 100% { background-color: var(--bg); }
+    50%      { background-color: rgba(245, 158, 11, 0.06); }
+  }
+  @media (prefers-color-scheme: dark) {
+    @keyframes bgPulse {
+      0%, 100% { background-color: var(--bg); }
+      50%      { background-color: rgba(245, 158, 11, 0.08); }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body.alerting {
+      animation: bgPulse 1.5s ease-in-out infinite;
+    }
+  }
+
+  /* Stronger ring glow on alert */
+  @keyframes ringGlow {
+    0%, 100% { filter: drop-shadow(0 0 24px rgba(245, 158, 11, 0.45)); }
+    50%      { filter: drop-shadow(0 0 48px rgba(245, 158, 11, 0.65)); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body.alerting .ring-wrap {
+      animation: ringGlow 1.5s ease-in-out infinite;
+    }
+  }
+
+  /* Standing ring glow — green */
+  @keyframes standingGlow {
+    0%, 100% { filter: drop-shadow(0 0 20px rgba(16, 185, 129, 0.35)); }
+    50%      { filter: drop-shadow(0 0 36px rgba(16, 185, 129, 0.55)); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body.standing .ring-wrap {
+      animation: standingGlow 2s ease-in-out infinite;
+    }
+  }
+
+  .container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 36px;
+  }
+
+  /* ---- Ring timer ---- */
+  .ring-wrap {
+    position: relative;
+    width: 260px;
+    height: 260px;
+  }
+
+  .ring-svg {
+    transform: rotate(-90deg);
+    width: 260px;
+    height: 260px;
+  }
+
+  .ring-track {
+    fill: none;
+    stroke: var(--ring-track);
+    stroke-width: 8;
+    transition: stroke var(--transition);
+  }
+
+  .ring-progress {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 8;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.5s linear, stroke var(--transition);
+  }
+
+  body.alerting .ring-progress {
+    stroke: #f59e0b;
+  }
+
+  body.alerting .ring-track {
+    stroke: rgba(245, 158, 11, 0.2);
+  }
+
+  body.standing .ring-progress {
+    stroke: #10b981;
+  }
+
+  body.standing .ring-track {
+    stroke: rgba(16, 185, 129, 0.15);
+  }
+
+  .timer-text {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .time-digits {
+    font-family: var(--font-mono);
+    font-size: 48px;
+    font-weight: 500;
+    letter-spacing: 2px;
+    color: var(--text);
+    transition: color var(--transition), font-size var(--transition);
+  }
+
+  body.alerting .time-digits {
+    color: #c27803;
+    font-size: 56px;
+  }
+
+  body.standing .time-digits {
+    color: #059669;
+  }
+
+  .state-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    transition: color var(--transition);
+  }
+
+  body.alerting .state-label {
+    color: #d4a52c;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  body.standing .state-label {
+    color: #059669;
+  }
+
+  /* ---- Choice panel (shown during alerting) ---- */
+  .choice-panel {
+    display: none;
+    gap: 12px;
+  }
+
+  body.alerting .choice-panel {
+    display: flex;
+  }
+
+  body.alerting .presets,
+  body.alerting .selector,
+  body.alerting .history {
+    display: none;
+  }
+
+  .choice-btn {
+    padding: 10px 24px;
+    border-radius: 10px;
+    border: none;
+    font-size: 14px;
+    font-weight: 600;
+    font-family: var(--font);
+    cursor: pointer;
+    transition: all 0.15s;
+    min-width: 120px;
+  }
+
+  .choice-btn.skip {
+    background: var(--ring-track);
+    color: var(--text-secondary);
+  }
+
+  .choice-btn.skip:hover {
+    background: var(--border);
+    color: var(--text);
+  }
+
+  .choice-btn.stand {
+    background: #10b981;
+    color: #ffffff;
+  }
+
+  .choice-btn.stand:hover {
+    background: #059669;
+  }
+
+  /* ---- Time selector ---- */
+  .selector {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 6px 8px;
+    box-shadow: var(--shadow);
+  }
+
+  .selector button {
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font-size: 16px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s;
+    font-family: var(--font);
+  }
+
+  .selector button:hover {
+    background: var(--ring-track);
+  }
+
+  .selector button:active {
+    background: var(--border);
+  }
+
+  .selector .time-value {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    font-weight: 500;
+    width: 60px;
+    text-align: center;
+    color: var(--text);
+    background: transparent;
+    border: none;
+    outline: none;
+    -moz-appearance: textfield;
+  }
+  .selector .time-value::-webkit-inner-spin-button,
+  .selector .time-value::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .selector .time-value:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+    background: var(--ring-track);
+  }
+
+  .selector .unit {
+    font-size: 13px;
+    color: var(--text-secondary);
+    font-family: var(--font);
+  }
+
+  /* ---- Preset chips ---- */
+  .presets {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .preset {
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card-bg);
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-family: var(--font);
+    cursor: pointer;
+    transition: all 0.15s;
+    box-shadow: var(--shadow);
+  }
+
+  .preset:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+
+  .preset.active {
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
+  }
+
+  /* ---- History ---- */
+  .history {
+    display: flex;
+    gap: 24px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .history span {
+    font-weight: 500;
+    color: var(--text);
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="ring-wrap">
+    <svg class="ring-svg" viewBox="0 0 260 260">
+      <circle class="ring-track" cx="130" cy="130" r="122"/>
+      <circle class="ring-progress" cx="130" cy="130" r="122"
+              stroke-dasharray="766.5" stroke-dashoffset="0"/>
+    </svg>
+    <div class="timer-text">
+      <div class="time-digits" id="digits">45:00</div>
+      <div class="state-label" id="stateLabel">点击开始</div>
+    </div>
+  </div>
+
+  <div class="choice-panel" id="choicePanel">
+    <button class="choice-btn skip" id="btnSkip">跳过</button>
+    <button class="choice-btn stand" id="btnStand">站立 5 分钟</button>
+  </div>
+
+  <div class="presets" id="presets"></div>
+
+  <div class="selector">
+    <button id="btnMinus" aria-label="减少1分钟">−</button>
+    <input class="time-value" id="timeInput" type="number" value="45" min="0" max="300">
+    <span class="unit">分钟</span>
+    <button id="btnPlus" aria-label="增加1分钟">+</button>
+  </div>
+
+  <div class="history">
+    今日提醒 <span id="reminderCount">0</span> 次
+  </div>
+</div>
+
+<script>
+  (function() {
+    /* ---- DOM refs ---- */
+    const digitsEl   = document.getElementById('digits');
+    const labelEl    = document.getElementById('stateLabel');
+    const timeInput  = document.getElementById('timeInput');
+    const presetsEl  = document.getElementById('presets');
+    const countEl    = document.getElementById('reminderCount');
+    const ringProg   = document.querySelector('.ring-progress');
+    const body       = document.body;
+
+    const RING_CIRCUMFERENCE = 2 * Math.PI * 122; /* ~766.5 */
+    ringProg.style.strokeDasharray = RING_CIRCUMFERENCE;
+
+    /* ---- State ---- */
+    const MIN_MINUTES = 1;
+    const MAX_MINUTES = 300;
+    const STANDING_SECONDS = 5 * 60; /* 5 minutes */
+
+    let intervalMinutes = 45;
+    let totalSeconds    = intervalMinutes * 60;
+    let remainingSec    = totalSeconds;
+    let timerId         = null;
+    let state           = 'idle';       /* idle | counting | alerting | standing */
+    let reminderCount   = 0;
+    let audioCtx        = null;
+    let soundInterval   = null;
+    let soundTimeout    = null;
+
+    /* ---- Presets ---- */
+    const presetValues = [30, 35, 40, 45, 50, 55, 60];
+    function renderPresets() {
+      presetsEl.innerHTML = presetValues.map(v => {
+        const cls = v === intervalMinutes ? 'preset active' : 'preset';
+        return `<button class="${cls}" data-min="${v}">${v} 分钟</button>`;
+      }).join('');
+    }
+
+    function setIntervalMinutes(minutes) {
+      intervalMinutes = Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, minutes));
+      totalSeconds = intervalMinutes * 60;
+      remainingSec = totalSeconds;
+      timeInput.value = intervalMinutes;
+      renderPresets();
+    }
+
+    /* ---- Ring update ---- */
+    function updateRing() {
+      let fraction;
+      if (state === 'standing') {
+        fraction = remainingSec / STANDING_SECONDS;
+      } else {
+        fraction = remainingSec / totalSeconds;
+      }
+      const offset = RING_CIRCUMFERENCE * (1 - fraction);
+      ringProg.style.strokeDashoffset = offset;
+    }
+
+    /* ---- Display ---- */
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function updateDisplay() {
+      if (state === 'idle') {
+        digitsEl.textContent = formatTime(totalSeconds);
+        labelEl.textContent = '点击开始';
+      } else if (state === 'counting') {
+        digitsEl.textContent = formatTime(remainingSec);
+        labelEl.textContent = '倒计时中';
+      } else if (state === 'alerting') {
+        digitsEl.textContent = '00:00';
+        labelEl.textContent = '该起身活动了！';
+      } else if (state === 'standing') {
+        digitsEl.textContent = formatTime(remainingSec);
+        labelEl.textContent = '站立中';
+      }
+      updateRing();
+      document.title = state === 'counting'
+        ? `⏳ ${formatTime(remainingSec)} · 久坐提醒`
+        : state === 'alerting'
+          ? '🔔 该起身了！'
+          : state === 'standing'
+            ? `🧍 ${formatTime(remainingSec)} · 站立中`
+            : '久坐提醒';
+    }
+
+    /* ---- Audio ---- */
+    function playAlertSound() {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const now = audioCtx.currentTime;
+
+        /* Prominent 3-note ascending chime: C5-E5-G5, repeated twice */
+        const notes = [523.25, 659.25, 783.99];
+        const rounds = 2;
+        const roundGap = 0.9;
+
+        for (let r = 0; r < rounds; r++) {
+          notes.forEach((freq, i) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = freq;
+            const t = now + r * roundGap + i * 0.25;
+            gain.gain.setValueAtTime(0, t);
+            gain.gain.linearRampToValueAtTime(0.22, t + 0.06);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(t);
+            osc.stop(t + 0.7);
+          });
+        }
+      } catch (_) { /* audio not critical */ }
+    }
+
+    function stopAlertSound() {
+      if (soundInterval) { clearInterval(soundInterval); soundInterval = null; }
+      if (soundTimeout)  { clearTimeout(soundTimeout);   soundTimeout  = null; }
+    }
+
+    function playStandingDoneSound() {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const now = audioCtx.currentTime;
+
+        /* Soft descending two-note: E5-C5 */
+        const notes = [659.25, 523.25];
+        notes.forEach((freq, i) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          const t = now + i * 0.35;
+          gain.gain.setValueAtTime(0, t);
+          gain.gain.linearRampToValueAtTime(0.12, t + 0.06);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(t);
+          osc.stop(t + 0.8);
+        });
+      } catch (_) {}
+    }
+
+    function stopTimer() {
+      if (timerId) { clearInterval(timerId); timerId = null; }
+    }
+
+    /* ---- State transitions ---- */
+    function toIdle() {
+      stopTimer();
+      stopAlertSound();
+      state = 'idle';
+      remainingSec = totalSeconds;
+      body.classList.remove('alerting', 'standing');
+      renderPresets();
+      updateDisplay();
+    }
+
+    function startCountdown() {
+      stopTimer();
+      state = 'counting';
+      body.classList.remove('alerting', 'standing');
+      updateDisplay();
+
+      timerId = setInterval(() => {
+        remainingSec--;
+        updateDisplay();
+
+        if (remainingSec <= 0) {
+          toAlerting();
+        }
+      }, 1000);
+    }
+
+    function toAlerting() {
+      stopTimer();
+      state = 'alerting';
+      remainingSec = 0;
+      reminderCount++;
+      countEl.textContent = reminderCount;
+      body.classList.add('alerting');
+      body.classList.remove('standing');
+      updateDisplay();
+
+      /* Start repeating alert sound — stops on user action or after 3 min */
+      stopAlertSound();
+      playAlertSound();
+      soundInterval = setInterval(() => playAlertSound(), 3500);
+      soundTimeout  = setTimeout(() => stopAlertSound(), 180000);
+    }
+
+    function toStanding() {
+      stopTimer();
+      stopAlertSound();
+      state = 'standing';
+      remainingSec = STANDING_SECONDS;
+      body.classList.remove('alerting');
+      body.classList.add('standing');
+      updateDisplay();
+
+      timerId = setInterval(() => {
+        remainingSec--;
+        updateDisplay();
+
+        if (remainingSec <= 0) {
+          playStandingDoneSound();
+          toIdle();
+        }
+      }, 1000);
+    }
+
+    /* ---- Click handler ---- */
+    function handleClick(e) {
+      if (state === 'idle') {
+        startCountdown();
+      } else if (state === 'counting') {
+        /* 按一下复位回到 idle，再按重新开始 */
+        toIdle();
+      }
+      /* alerting: no-op — user must use the choice buttons */
+      /* standing: no-op on ring click */
+    }
+
+    /* ---- Choice buttons ---- */
+    document.getElementById('btnSkip').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state !== 'alerting') return;
+      toIdle();
+    });
+
+    document.getElementById('btnStand').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state !== 'alerting') return;
+      toStanding();
+    });
+
+    /* ---- Time input (direct typing) ---- */
+    timeInput.addEventListener('input', () => {
+      if (state !== 'idle') {
+        timeInput.value = intervalMinutes;
+        return;
+      }
+      let val = parseInt(timeInput.value, 10);
+      if (isNaN(val) || val < MIN_MINUTES) val = MIN_MINUTES;
+      if (val > MAX_MINUTES) val = MAX_MINUTES;
+      intervalMinutes = val;
+      totalSeconds = intervalMinutes * 60;
+      remainingSec = totalSeconds;
+      renderPresets();
+      updateDisplay();
+    });
+
+    timeInput.addEventListener('blur', () => {
+      /* On blur, clamp and normalize the displayed value */
+      if (state !== 'idle') return;
+      let val = parseInt(timeInput.value, 10);
+      if (isNaN(val) || val < MIN_MINUTES) val = MIN_MINUTES;
+      if (val > MAX_MINUTES) val = MAX_MINUTES;
+      timeInput.value = val;
+      intervalMinutes = val;
+      totalSeconds = intervalMinutes * 60;
+      remainingSec = totalSeconds;
+      renderPresets();
+      updateDisplay();
+    });
+
+    timeInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') timeInput.blur();
+    });
+
+    /* ---- Time selector events ---- */
+    document.getElementById('btnMinus').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state !== 'idle') return;
+      setIntervalMinutes(intervalMinutes - 1);
+      updateDisplay();
+    });
+
+    document.getElementById('btnPlus').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state !== 'idle') return;
+      setIntervalMinutes(intervalMinutes + 1);
+      updateDisplay();
+    });
+
+    presetsEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state !== 'idle') return;
+      const btn = e.target.closest('.preset');
+      if (!btn) return;
+      const min = parseInt(btn.dataset.min, 10);
+      if (!isNaN(min)) {
+        setIntervalMinutes(min);
+        updateDisplay();
+      }
+    });
+
+    /* ---- Keyboard ---- */
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && e.target === document.body) {
+        e.preventDefault();
+        if (state === 'idle') {
+          handleClick({ target: document.body });
+        } else if (state === 'alerting') {
+          /* Space during alert chooses "stand" by default */
+          toStanding();
+        }
+      } else if (e.code === 'Escape' && state === 'alerting') {
+        e.preventDefault();
+        toIdle();
+      }
+    });
+
+    /* ---- Init ---- */
+    document.querySelector('.ring-wrap').addEventListener('click', handleClick);
+    setIntervalMinutes(45);
+    updateDisplay();
+
+    /* Persist today's count */
+    const today = new Date().toDateString();
+    const stored = JSON.parse(localStorage.getItem('sedentaryReminder') || '{}');
+    if (stored.date === today) {
+      reminderCount = stored.count || 0;
+    }
+    countEl.textContent = reminderCount;
+
+    /* Save before unload */
+    window.addEventListener('beforeunload', () => {
+      localStorage.setItem('sedentaryReminder', JSON.stringify({
+        date: today,
+        count: reminderCount,
+        interval: intervalMinutes
+      }));
+    });
+
+    /* Restore interval */
+    if (stored.interval && stored.date === today) {
+      setIntervalMinutes(stored.interval);
+      updateDisplay();
+    }
+  })();
+</script>
+</body>
+</html>
